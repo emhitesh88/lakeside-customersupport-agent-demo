@@ -1,0 +1,626 @@
+{
+  "datasets": [
+    {
+      "name": "ds_calls",
+      "displayName": "Gateway calls (Lakeside services)",
+      "queryLines": [
+        "SELECT event_time,\n",
+        "  regexp_extract(service_name, '[^.]+$', 0) AS service,\n",
+        "  CASE WHEN service_name LIKE '%.anthropichitesh' THEN 'Claude Code (own subscription)'\n",
+        "       WHEN requester = '{{AGENT_SP}}' THEN 'Agent runtime (chat UI)'\n",
+        "       WHEN requester = '{{SEASONAL_SP}}' THEN 'Seasonal Associate'\n",
+        "       WHEN requester = '{{BRIDGE_SP}}' THEN 'Claude Code via agent MCP'\n",
+        "       WHEN requester_type = 'USER' THEN 'Care Lead'\n",
+        "       ELSE 'Other' END AS caller,\n",
+        "  CASE WHEN status_code = 429 THEN 'Rate limited'\n",
+        "       WHEN exists(coalesce(model_metadata.gateway_feature_results.service_policies, array()), p -> lower(p.decision) RLIKE 'block|deny')\n",
+        "         OR (service_type = 'MODEL_SERVICE' AND status_code = 200 AND total_tokens IS NULL) THEN 'Blocked by policy'\n",
+        "       WHEN status_code >= 400 THEN 'Error'\n",
+        "       ELSE 'Served' END AS outcome,\n",
+        "  coalesce(total_tokens, 0) AS total_tokens,\n",
+        "  latency_ms,\n",
+        "  coalesce(mcp_metadata.tool_name, '') AS tool_name,\n",
+        "  status_code\n",
+        "FROM system.ai_gateway.usage\n",
+        "WHERE event_time >= date_sub(current_date(), 30)\n",
+        "  AND service_name IN ('{{CATALOG}}.{{SCHEMA}}.lakeside_support_claude', '{{CATALOG}}.{{SCHEMA}}.lakeside_support_agent', '{{CATALOG}}.{{SCHEMA}}.anthropichitesh')\n",
+        "  AND coalesce(mcp_metadata.json_rpc_method, '') NOT IN ('initialize', 'notifications/initialized')\n"
+      ]
+    },
+    {
+      "name": "ds_cost",
+      "displayName": "Cost (list price)",
+      "queryLines": [
+        "SELECT u.usage_date,\n",
+        "  CASE WHEN u.billing_origin_product = 'AI_GATEWAY' THEN 'Gateway' ELSE 'Model tokens' END AS cost_type,\n",
+        "  regexp_extract(coalesce(u.usage_metadata.ai_gateway.endpoint_name, u.usage_metadata.endpoint_name), '[^.]+$', 0) AS service,\n",
+        "  sum(u.usage_quantity * p.pricing.effective_list.default) AS usd\n",
+        "FROM system.billing.usage u\n",
+        "JOIN system.billing.list_prices p\n",
+        "  ON u.sku_name = p.sku_name AND u.cloud = p.cloud AND u.usage_start_time >= p.price_start_time\n",
+        " AND (p.price_end_time IS NULL OR u.usage_start_time < p.price_end_time)\n",
+        "WHERE u.usage_date >= date_sub(current_date(), 30)\n",
+        "  AND coalesce(u.usage_metadata.ai_gateway.endpoint_name, u.usage_metadata.endpoint_name) IN ('{{CATALOG}}.{{SCHEMA}}.lakeside_support_claude', '{{CATALOG}}.{{SCHEMA}}.lakeside_support_agent', '{{CATALOG}}.{{SCHEMA}}.anthropichitesh')\n",
+        "GROUP BY ALL\n"
+      ]
+    },
+    {
+      "name": "ds_events",
+      "displayName": "Governance events",
+      "queryLines": [
+        "SELECT * FROM (\n",
+        "SELECT event_time,\n",
+        "  regexp_extract(service_name, '[^.]+$', 0) AS service,\n",
+        "  CASE WHEN service_name LIKE '%.anthropichitesh' THEN 'Claude Code (own subscription)'\n",
+        "       WHEN requester = '{{AGENT_SP}}' THEN 'Agent runtime (chat UI)'\n",
+        "       WHEN requester = '{{SEASONAL_SP}}' THEN 'Seasonal Associate'\n",
+        "       WHEN requester = '{{BRIDGE_SP}}' THEN 'Claude Code via agent MCP'\n",
+        "       WHEN requester_type = 'USER' THEN 'Care Lead'\n",
+        "       ELSE 'Other' END AS caller,\n",
+        "  CASE WHEN status_code = 429 THEN 'Rate limited'\n",
+        "       WHEN exists(coalesce(model_metadata.gateway_feature_results.service_policies, array()), p -> lower(p.decision) RLIKE 'block|deny')\n",
+        "         OR (service_type = 'MODEL_SERVICE' AND status_code = 200 AND total_tokens IS NULL) THEN 'Blocked by policy'\n",
+        "       WHEN status_code >= 400 THEN 'Error'\n",
+        "       ELSE 'Served' END AS outcome,\n",
+        "  coalesce(total_tokens, 0) AS total_tokens,\n",
+        "  latency_ms,\n",
+        "  coalesce(mcp_metadata.tool_name, '') AS tool_name,\n",
+        "  status_code\n",
+        "FROM system.ai_gateway.usage\n",
+        "WHERE event_time >= date_sub(current_date(), 30)\n",
+        "  AND service_name IN ('{{CATALOG}}.{{SCHEMA}}.lakeside_support_claude', '{{CATALOG}}.{{SCHEMA}}.lakeside_support_agent', '{{CATALOG}}.{{SCHEMA}}.anthropichitesh')\n",
+        "  AND coalesce(mcp_metadata.json_rpc_method, '') NOT IN ('initialize', 'notifications/initialized')\n",
+        ") WHERE outcome <> 'Served'\n",
+        "ORDER BY event_time DESC\n",
+        "LIMIT 200\n"
+      ]
+    }
+  ],
+  "pages": [
+    {
+      "name": "governance",
+      "displayName": "Governance",
+      "pageType": "PAGE_TYPE_CANVAS",
+      "layoutVersion": "GRID_V1",
+      "layout": [
+        {
+          "widget": {
+            "name": "title",
+            "multilineTextboxSpec": {
+              "lines": [
+                "# Lakeside Agent Governance\n",
+                "\n",
+                "Every call to the Lakeside model service, the agent-as-MCP service and Claude Code's provider service, as Unity Gateway records it (`system.ai_gateway.usage`, last 30 days). Usage lags minutes; billing lags hours."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 0,
+            "width": 12,
+            "height": 2
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-requests",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_calls",
+                  "fields": [
+                    {
+                      "name": "count(status_code)",
+                      "expression": "COUNT(`status_code`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "count(status_code)",
+                  "displayName": "Requests"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Requests",
+                "showDescription": true,
+                "description": "Model + MCP calls, last 30 days"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-tokens",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_calls",
+                  "fields": [
+                    {
+                      "name": "sum(total_tokens)",
+                      "expression": "SUM(`total_tokens`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "sum(total_tokens)",
+                  "displayName": "Tokens",
+                  "format": {
+                    "type": "number-plain",
+                    "abbreviation": "compact",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 1
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Tokens",
+                "showDescription": true,
+                "description": "Input + output"
+              }
+            }
+          },
+          "position": {
+            "x": 3,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-governed",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_events",
+                  "fields": [
+                    {
+                      "name": "count(status_code)",
+                      "expression": "COUNT(`status_code`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "count(status_code)",
+                  "displayName": "Rate-limited or blocked"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Rate-limited or blocked",
+                "showDescription": true,
+                "description": "429s, policy blocks and errors"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "kpi-latency",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_calls",
+                  "fields": [
+                    {
+                      "name": "avg(latency_ms)",
+                      "expression": "AVG(`latency_ms`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "counter",
+              "encodings": {
+                "value": {
+                  "fieldName": "avg(latency_ms)",
+                  "displayName": "Avg latency (ms)",
+                  "format": {
+                    "type": "number-plain",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 0
+                    }
+                  }
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Avg latency (ms)",
+                "showDescription": true,
+                "description": "Per Gateway call"
+              }
+            }
+          },
+          "position": {
+            "x": 9,
+            "y": 2,
+            "width": 3,
+            "height": 3
+          }
+        },
+        {
+          "widget": {
+            "name": "requests-by-outcome",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_calls",
+                  "fields": [
+                    {
+                      "name": "hourly(event_time)",
+                      "expression": "DATE_TRUNC(\"HOUR\", `event_time`)"
+                    },
+                    {
+                      "name": "count(status_code)",
+                      "expression": "COUNT(`status_code`)"
+                    },
+                    {
+                      "name": "outcome",
+                      "expression": "`outcome`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "hourly(event_time)",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Hour"
+                },
+                "y": {
+                  "fieldName": "count(status_code)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Requests"
+                },
+                "color": {
+                  "fieldName": "outcome",
+                  "scale": {
+                    "type": "categorical",
+                    "mappings": [
+                      {
+                        "value": "Served",
+                        "color": "#4E79A7"
+                      },
+                      {
+                        "value": "Rate limited",
+                        "color": "#F28E2C"
+                      },
+                      {
+                        "value": "Blocked by policy",
+                        "color": "#E15759"
+                      },
+                      {
+                        "value": "Error",
+                        "color": "#9D9D9D"
+                      }
+                    ]
+                  },
+                  "displayName": "Outcome"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Requests by outcome"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "tokens-by-caller",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_calls",
+                  "fields": [
+                    {
+                      "name": "caller",
+                      "expression": "`caller`"
+                    },
+                    {
+                      "name": "sum(total_tokens)",
+                      "expression": "SUM(`total_tokens`)"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "sum(total_tokens)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "Tokens"
+                },
+                "y": {
+                  "fieldName": "caller",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Caller"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Tokens by caller"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 5,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "cost-by-day",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_cost",
+                  "fields": [
+                    {
+                      "name": "usage_date",
+                      "expression": "`usage_date`"
+                    },
+                    {
+                      "name": "sum(usd)",
+                      "expression": "SUM(`usd`)"
+                    },
+                    {
+                      "name": "cost_type",
+                      "expression": "`cost_type`"
+                    }
+                  ],
+                  "disaggregated": false
+                }
+              }
+            ],
+            "spec": {
+              "version": 3,
+              "widgetType": "bar",
+              "encodings": {
+                "x": {
+                  "fieldName": "usage_date",
+                  "scale": {
+                    "type": "temporal"
+                  },
+                  "displayName": "Day"
+                },
+                "y": {
+                  "fieldName": "sum(usd)",
+                  "scale": {
+                    "type": "quantitative"
+                  },
+                  "displayName": "USD (list)",
+                  "format": {
+                    "type": "number-currency",
+                    "currencyCode": "USD",
+                    "decimalPlaces": {
+                      "type": "max",
+                      "places": 4
+                    }
+                  }
+                },
+                "color": {
+                  "fieldName": "cost_type",
+                  "scale": {
+                    "type": "categorical"
+                  },
+                  "displayName": "Cost"
+                }
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Cost at list price (system.billing.usage)"
+              }
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "events-table",
+            "queries": [
+              {
+                "name": "main_query",
+                "query": {
+                  "datasetName": "ds_events",
+                  "fields": [
+                    {
+                      "name": "event_time",
+                      "expression": "`event_time`"
+                    },
+                    {
+                      "name": "caller",
+                      "expression": "`caller`"
+                    },
+                    {
+                      "name": "service",
+                      "expression": "`service`"
+                    },
+                    {
+                      "name": "outcome",
+                      "expression": "`outcome`"
+                    },
+                    {
+                      "name": "status_code",
+                      "expression": "`status_code`"
+                    }
+                  ],
+                  "disaggregated": true
+                }
+              }
+            ],
+            "spec": {
+              "version": 2,
+              "widgetType": "table",
+              "encodings": {
+                "columns": [
+                  {
+                    "fieldName": "event_time",
+                    "displayName": "Time"
+                  },
+                  {
+                    "fieldName": "caller",
+                    "displayName": "Caller"
+                  },
+                  {
+                    "fieldName": "service",
+                    "displayName": "Service"
+                  },
+                  {
+                    "fieldName": "outcome",
+                    "displayName": "Outcome"
+                  },
+                  {
+                    "fieldName": "status_code",
+                    "displayName": "HTTP"
+                  }
+                ]
+              },
+              "frame": {
+                "showTitle": true,
+                "title": "Governance events (429, policy blocks, errors)"
+              }
+            }
+          },
+          "position": {
+            "x": 6,
+            "y": 11,
+            "width": 6,
+            "height": 6
+          }
+        },
+        {
+          "widget": {
+            "name": "budget-note",
+            "multilineTextboxSpec": {
+              "lines": [
+                "### Budget \"Lakeside agents\"\n",
+                "\n",
+                "Account-level budget on resources tagged `project=lakeside`: USD 0.05/day default per user (blocks the Seasonal Associate), USD 20 for Care Leads, USD 50 for the agent runtime. Live status: **Unity Gateway > Govern > Budgets**."
+              ]
+            }
+          },
+          "position": {
+            "x": 0,
+            "y": 17,
+            "width": 12,
+            "height": 2
+          }
+        }
+      ]
+    }
+  ],
+  "uiSettings": {
+    "theme": {
+      "canvasBackgroundColor": {
+        "light": "#FCFCFC",
+        "dark": "#1F272D"
+      },
+      "widgetBackgroundColor": {
+        "light": "#FFFFFF",
+        "dark": "#11171C"
+      },
+      "widgetBorderColor": {
+        "light": "#FFFFFF",
+        "dark": "#11171C"
+      },
+      "fontColor": {
+        "light": "#11171C",
+        "dark": "#E8ECF0"
+      },
+      "selectionColor": {
+        "light": "#2272B4",
+        "dark": "#8ACAFF"
+      },
+      "visualizationColors": [
+        "#4E79A7",
+        "#F28E2C",
+        "#E15759",
+        "#76B7B2",
+        "#59A14F",
+        "#EDC948",
+        "#B07AA1"
+      ],
+      "widgetHeaderAlignment": "LEFT"
+    }
+  }
+}

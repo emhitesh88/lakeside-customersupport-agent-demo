@@ -1,0 +1,10 @@
+# Copy to config.local.toml (git-ignored) and fill in.
+host = "https://adb-XXXXXXXXXXXXXXXX.XX.azuredatabricks.net"
+profile = "DEFAULT"
+catalog = "hs_demo"
+schema = "lakesidecustomerservice"
+warehouse_id = "<sql-warehouse-id>"
+user_email = "<you@example.com>"
+sp_name = "lakeside-seasonal-associate"
+care_group = "lakeside_care_leads"
+seasonal_group = "lakeside_seasonal_associates"

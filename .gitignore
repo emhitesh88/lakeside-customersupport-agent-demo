@@ -1,0 +1,18 @@
+.superpowers/
+config.local.toml
+.secrets/
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+build/
+*.rendered.toml
+
+# Slide deck is delivered as a Claude artifact, never committed
+*.pptx
+deck/
+
+# Rendered from *.template by scripts/render_agent.py (workspace names and IDs)
+agents/lakeside-support/agent.toml
+agents/lakeside-support/app.yaml
+omnigent/support-ops.yaml

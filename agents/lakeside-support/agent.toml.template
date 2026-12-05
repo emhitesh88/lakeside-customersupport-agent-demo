@@ -1,0 +1,31 @@
+schema_version = 1
+
+[agent]
+framework = "openai"
+server = "agentbricks"
+deployment_name = "lakeside-support"
+
+[memory_store]
+name = "lakeside-support-peboud-memory"
+
+[session_store]
+name = "lakeside-support-peboud-sessions"
+
+[tracing]
+experiment_name = "/Shared/agentbricks_traces/lakeside-support-peboud"
+
+[experimental.model_services.agent]
+name = "{{CATALOG}}.{{SCHEMA}}.lakeside_support_claude"
+
+[[tools]]
+id = "lakeside_orders"
+auth = "user"
+source = {kind = "genie_agent", space_id = "{{GENIE_SPACE_ID}}"}
+[[tools]]
+id = "search_policies"
+auth = "user"
+source = {kind = "uc_function", function = "{{CATALOG}}.{{SCHEMA}}.search_policies"}
+[[tools]]
+id = "issue_store_credit"
+auth = "user"
+source = {kind = "uc_function", function = "{{CATALOG}}.{{SCHEMA}}.issue_store_credit"}

@@ -1,0 +1,14 @@
+{
+  "mcpServers": {
+    "lakeside-support": {
+      "type": "http",
+      "url": "https://<workspace-host>/ai-gateway/mcp-services/<catalog>.<schema>.lakeside_support_agent",
+      "headers": { "Authorization": "Bearer ${DATABRICKS_TOKEN}" }
+    },
+    "lakeside-skills": {
+      "type": "http",
+      "url": "https://<workspace-host>/ai-gateway/skills/?schema=<catalog>.<schema>",
+      "headers": { "Authorization": "Bearer ${DATABRICKS_TOKEN}" }
+    }
+  }
+}

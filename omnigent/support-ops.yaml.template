@@ -1,0 +1,40 @@
+# Omnigent agent: the same governed model, data, tools and skill as lakeside-support, on a swappable harness.
+# Template: scripts/omnigent_run.py renders support-ops.yaml (git-ignored) from config.local.toml,
+# so this file holds no host or IDs. Swap the harness with ONE line: claude-sdk -> codex.
+name: lakeside_support_ops
+prompt: |
+  You are the Lakeside Outfitters support-ops assistant for Customer Care Leads.
+  Get order facts with the lakeside_orders tools (Genie). For remedies, load the refund_policy skill
+  (full_name {{CATALOG}}.{{SCHEMA}}.refund_policy) and search_policies, and name the policy
+  document you rely on. Issue store credit only with issue_store_credit. Be concise.
+executor:
+  harness: claude-sdk
+  model: {{CATALOG}}.{{SCHEMA}}.lakeside_support_claude
+  auth:
+    type: databricks
+    profile: {{PROFILE}}
+tools:
+  lakeside_orders:
+    type: mcp
+    url: {{HOST}}/api/2.0/mcp/genie/{{GENIE_SPACE_ID}}
+    databricks_profile: {{PROFILE}}
+  lakeside_functions:
+    type: mcp
+    url: {{HOST}}/api/2.0/mcp/functions/{{CATALOG}}/{{SCHEMA}}
+    databricks_profile: {{PROFILE}}
+  lakeside_skills:
+    type: mcp
+    url: {{HOST}}/ai-gateway/skills/?schema={{CATALOG}}.{{SCHEMA}}
+    databricks_profile: {{PROFILE}}
+    tools: [list_skills, load_skill, get_skill_files]
+policies:
+  no_big_credit:
+    type: function
+    handler: omnigent.policies.builtins.cel.cel_policy
+    factory_params:
+      # Omnigent-level guardrail, harness-independent: no single store credit above $200.
+      expression: >-
+        event.type == "tool_call" && event.data.name.endsWith("issue_store_credit")
+        && has(event.data.arguments.amount) && double(event.data.arguments.amount) > 200.0
+        ? {"result": "DENY", "reason": "Store credit above $200 is blocked by the support-ops policy."}
+        : {"result": "ALLOW"}

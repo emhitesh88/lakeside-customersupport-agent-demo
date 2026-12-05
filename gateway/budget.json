@@ -1,0 +1,32 @@
+{
+  "name": "Lakeside agents",
+  "resource_type": "Unity Gateway",
+  "workspaces": [
+    "<this workspace>"
+  ],
+  "resource_tags": {
+    "project": "lakeside"
+  },
+  "per_user_default": {
+    "daily_usd": 0.05,
+    "actions": [
+      "Block usage"
+    ]
+  },
+  "overrides": [
+    {
+      "group": "lakeside_care_leads",
+      "daily_usd": 20.0
+    },
+    {
+      "group": "lakeside_agent_runtime",
+      "daily_usd": 50.0
+    }
+  ],
+  "shared_threshold": {
+    "monthly_usd": 100,
+    "actions": [
+      "Send email"
+    ]
+  }
+}

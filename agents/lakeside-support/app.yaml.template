@@ -1,0 +1,13 @@
+# Seed for app.yaml (git-ignored). `agentbricks deploy` adds the workspace-specific env entries
+# (experiment id, stores, runtime-store identity) to the rendered copy.
+command:
+- uv
+- run
+- start-server
+env:
+- name: PIP_INDEX_URL
+  value: https://pypi.org/simple/
+- name: UV_INDEX_URL
+  value: https://pypi.org/simple/
+- name: UV_DEFAULT_INDEX
+  value: https://pypi.org/simple/
